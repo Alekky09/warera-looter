@@ -1951,6 +1951,17 @@
         }
         return { m: t * 2, side: side === "d" ? b.defender : b.attacker };
       }
+      // Count down from the ETA calculated when battle data was last refreshed.
+      // This remains an estimate of current-round completion, not a live server timer.
+      function etaSinceRefresh(b) {
+        const estimate = eta(b);
+        if (estimate.m === null || estimate.m === 0) return estimate;
+        const startedAt = Number(b._etaCapturedAt);
+        const initialMinutes = Number(b._etaMinutesAtRefresh);
+        if (!Number.isFinite(startedAt) || !Number.isFinite(initialMinutes)) return estimate;
+        const elapsedMinutes = Math.floor(Math.max(0, Date.now() - startedAt) / 60000);
+        return { ...estimate, m: Math.max(0, initialMinutes - elapsedMinutes) };
+      }
       function etaText(e) {
         if (e.m === null) return "ETA unavailable";
         if (e.m === 0) return "Round complete";
@@ -2424,8 +2435,8 @@
         const now = Date.now();
         let filtered = reports.filter((b) => {
           if (endTimeFilterMinutes > 0) {
-            const estimate = eta(b);
-            // eta() is the app's existing estimate for the current round's completion.
+            const estimate = etaSinceRefresh(b);
+            // ETA is counted down from the last successful battle refresh.
             if (estimate.m === null || estimate.m < 0 || estimate.m > endTimeFilterMinutes)
               return false;
           }
@@ -2465,7 +2476,7 @@
               apct = Math.min((ap / 300) * 100, 100),
               ddpct = total ? (dd / total) * 100 : 50,
               adpct = total ? (ad / total) * 100 : 50,
-              e = eta(b),
+              e = etaSinceRefresh(b),
               loadBadge =
                 b._loadStatus === "loading"
                   ? `<span class="card-load-status">Updating loot…</span>`
@@ -2552,7 +2563,15 @@
           }
           /* Deprecated: buildRegionDistances(player?.location); */
           renderPlayer();
-          reports = await battles(key, c, r.names);
+          const refreshedAt = Date.now();
+          reports = (await battles(key, c, r.names)).map((b) => {
+            const initialEta = eta(b);
+            return {
+              ...b,
+              _etaMinutesAtRefresh: initialEta.m,
+              _etaCapturedAt: refreshedAt,
+            };
+          });
           render();
           els.load.textContent = "Refresh battles";
           els.generated.textContent = `Generated ${new Date().toLocaleString()}`;
@@ -2585,8 +2604,8 @@
         render();
       };
       setInterval(() => {
-        if (endTimeFilterMinutes > 0 && reports.length) render();
-      }, 5000);
+        if (reports.length) render();
+      }, 15000);
       setInterval(updateBuffCountdowns, 15000);
       setInterval(tickPlayerRefreshCountdown, 1000);
       setInterval(updateRefreshIndicator, 1000);
